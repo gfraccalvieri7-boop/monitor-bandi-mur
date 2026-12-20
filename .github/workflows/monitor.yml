@@ -32,6 +32,7 @@ jobs:
           GMAIL_INDIRIZZO: ${{ secrets.GMAIL_INDIRIZZO }}
           GMAIL_PASSWORD: ${{ secrets.GMAIL_PASSWORD }}
           DESTINATARI: ${{ secrets.DESTINATARI }}
+          DESTINATARI_ECON09: ${{ secrets.DESTINATARI_ECON09 }}
           PAGE_URL: ${{ vars.PAGE_URL }}
         run: python monitor.py
 

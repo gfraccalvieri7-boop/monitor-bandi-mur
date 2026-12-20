@@ -13,6 +13,7 @@ Sezioni del sito monitorate: ricercatori a tempo determinato (RTT, RTD, PNRR), c
 - I bandi aperti **senza settore indicato** finiscono in "Da verificare" solo se il titolo contiene parole specifiche (aziendale, finanza, finanziario, bilancio, accounting, banking, corporate…).
 - `seen.json` tiene l'elenco dei bandi già segnalati, così ogni bando arriva **una sola volta**. `stato.json` ricorda l'ultimo controllo riuscito e l'ultimo riepilogo.
 - **Email**: arriva quando esce un bando nuovo e contiene solo le novità. Ogni lunedì arriva anche un riepilogo con i bandi in scadenza nei 7 giorni successivi.
+- **Profili**: chi è nel secret `DESTINATARI` riceve ECON-06/A ed ECON-09/A, chi è in `DESTINATARI_ECON09` riceve ECON-09/A ed ECON-09/B, con una pagina dedicata (`docs/econ-09.html`). I profili sono definiti in `PROFILI`, all'inizio di `monitor.py`.
 - **Pagina web** (`docs/index.html`): tutti i bandi ancora aperti, divisi per settore e tipologia, aggiornata a ogni controllo. Le email contengono il link alla pagina se la variabile `PAGE_URL` del repository è impostata. Altrimenti l'elenco completo è direttamente nell'email.
 - GitHub Actions esegue lo script due volte al giorno. GitHub può ritardare l'avvio anche di qualche ora.
 - **Se il sito del MUR non risponde**, il controllo viene saltato senza errori. Se non risponde per 2 giorni di fila, GitHub avvisa via email il proprietario del repository. Lo stesso succede se il sito cambia struttura.
@@ -43,7 +44,10 @@ Nel repository vai su **Settings → Secrets and variables → Actions → New r
 |-------------------|----------------------------------------------------------------|
 | `GMAIL_INDIRIZZO` | l'indirizzo Gmail che invia gli avvisi                         |
 | `GMAIL_PASSWORD`  | la password per le app di 16 caratteri                         |
-| `DESTINATARI`     | le email dei destinatari separate da virgola                   |
+| `DESTINATARI`     | le email di chi riceve ECON-06/A ed ECON-09/A, separate da virgola |
+| `DESTINATARI_ECON09` | facoltativo: le email di chi riceve ECON-09/A ed ECON-09/B, separate da virgola |
+
+Chi compare in entrambi gli elenchi riceve solo ECON-09/A ed ECON-09/B.
 
 Non scrivere mai email o password nei file del repository. `destinatari.txt` serve solo per le prove sul proprio PC ed è escluso da git.
 
@@ -60,7 +64,7 @@ Vai su **Actions → Monitor bandi MUR → Run workflow**.
 
 ## Modifiche frequenti
 
-- **Aggiungere o togliere destinatari**: aggiorna il secret `DESTINATARI` (Settings → Secrets and variables → Actions → matita accanto a DESTINATARI).
+- **Aggiungere o togliere destinatari**: aggiorna il secret `DESTINATARI` o `DESTINATARI_ECON09` (Settings → Secrets and variables → Actions → matita accanto al nome). GitHub non mostra il valore attuale: va riscritto l'elenco completo.
 - **Cambiare settori**: modifica `GSD` e `OLD_SECTORS` all'inizio di `monitor.py`.
 - **Cambiare orari**: modifica la riga `cron` in `.github/workflows/monitor.yml`. Gli orari sono in UTC.
 - **Provarlo sul proprio PC senza inviare email**: `pip install -r requirements.txt` e poi `python monitor.py --dry-run`.

@@ -4,6 +4,7 @@ Cerca i bandi APERTI nei gruppi scientifico-disciplinari 13/ECON-06 (ECON-06/A)
 e 13/ECON-09 (ECON-09/A, ECON-09/B), confronta con quelli già visti (seen.json)
 e invia un'email con le novità e l'elenco di tutti i bandi ancora aperti.
 Una volta a settimana (il lunedì) invia comunque il riepilogo dei bandi aperti.
+Ogni gruppo di destinatari riceve solo i propri settori (vedi PROFILI).
 
 Uso:
     python monitor.py            # esecuzione normale (invia email e aggiorna seen.json)
@@ -29,7 +30,7 @@ BASE = "https://bandi.mur.gov.it"
 SEEN_FILE = Path(__file__).with_name("seen.json")
 STATE_FILE = Path(__file__).with_name("stato.json")
 RECIPIENTS_FILE = Path(__file__).with_name("destinatari.txt")
-PAGE_FILE = Path(__file__).parent / "docs" / "index.html"
+PAGE_DIR = Path(__file__).parent / "docs"
 # Indirizzo pubblico della pagina con tutti i bandi aperti (GitHub Pages).
 # Se è vuoto, l'elenco completo viene messo direttamente nell'email.
 PAGE_URL = os.environ.get("PAGE_URL", "")
@@ -74,6 +75,19 @@ SECTOR_GROUPS = [
      re.compile(r"ECON-0?9/B|SECS-P/11|intermediari finanziari", re.I)),
 ]
 UNKNOWN_SECTOR = ("Da verificare", "settore non indicato nell'elenco del sito")
+
+# Chi riceve cosa. Ogni profilo ha il suo elenco di email (un secret di GitHub), i suoi
+# settori e la sua pagina web. Chi compare in un profilo successivo al primo riceve solo
+# quello, anche se il suo indirizzo è rimasto nel secret DESTINATARI.
+# "parole" restringe i bandi senza settore indicato a quelli con un titolo pertinente.
+PROFILI = [
+    {"nome": "ECON-06/A e ECON-09/A", "secret": "DESTINATARI", "pagina": "index.html",
+     "settori": ["ECON-06/A", "ECON-09/A"], "gsd": ["13/ECON-06", "13/ECON-09"],
+     "parole": None},
+    {"nome": "ECON-09/A e ECON-09/B", "secret": "DESTINATARI_ECON09", "pagina": "econ-09.html",
+     "settori": ["ECON-09/A", "ECON-09/B"], "gsd": ["13/ECON-09"],
+     "parole": re.compile(r"finanz|financ|banking|bancari|corporate", re.I)},
+]
 
 # Se il sito non risponde, l'esecuzione viene saltata in silenzio; dopo questi giorni
 # senza nessun controllo riuscito lo script segnala l'errore (GitHub manda un'email).
@@ -155,7 +169,11 @@ def collect():
                     print(f"Scartato, nessun settore ECON-06/ECON-09: {b['titolo'][:90]}")
                     continue
                 b["tipo"] = label
-                found.setdefault(b["id"], b)
+                b["gsd"] = []
+                b = found.setdefault(b["id"], b)
+                # Il gruppo con cui il sito lo ha trovato: serve se l'elenco non indica i settori.
+                b["gsd"].append({"13/B1": "13/ECON-06", "13/B4": "13/ECON-09"}.get(
+                    f.get("idsettore"), f["idgsd24"]))
 
         params = {status_param: "2-3", "bb_type_code": "%", "idgsd24": "%", **extra, "azione": "cerca"}
         for b in parse_results(fetch(path, params), BASE + path):
@@ -219,18 +237,43 @@ def sectors_of(b):
     return codes or [UNKNOWN_SECTOR[0]]
 
 
-def sector_counts(bandi):
-    groups = [g[:2] for g in SECTOR_GROUPS] + [UNKNOWN_SECTOR]
-    counts = [(code, sum(code in sectors_of(b) for b in bandi)) for code, _ in groups]
+def for_profile(bandi, profile):
+    """I bandi che interessano un profilo, con indicati solo i settori di quel profilo."""
+    out = []
+    for b in bandi:
+        if b["nostri"]:
+            mine = [s for s in b["nostri"] if set(sectors_of({"nostri": [s]})) & set(profile["settori"])]
+            if mine:
+                out.append({**b, "nostri": mine})
+        elif b["tipo"] == CHECK_LABEL:
+            if not profile["parole"] or profile["parole"].search(b["titolo"]):
+                out.append(b)
+        elif set(b["gsd"]) & set(profile["gsd"]):
+            out.append(b)
+    return out
+
+
+def groups_of(profile):
+    return [g[:2] for g in SECTOR_GROUPS if g[0] in profile["settori"]] + [UNKNOWN_SECTOR]
+
+
+def page_url(profile):
+    if not PAGE_URL or profile["pagina"] == "index.html":
+        return PAGE_URL
+    return re.sub(r"/?(index\.html)?$", "", PAGE_URL) + "/" + profile["pagina"]
+
+
+def sector_counts(bandi, profile):
+    counts = [(code, sum(code in sectors_of(b) for b in bandi)) for code, _ in groups_of(profile)]
     return ", ".join(f"{code}: {n}" for code, n in counts if n)
 
 
-def build_email(new, still_open, first_run, today):
+def build_email(new, still_open, first_run, today, profile):
     everything = new + still_open
     if first_run:
         intro = "Primo avvio del monitor: ecco tutti i bandi attualmente aperti."
     elif new:
-        intro = f"Sono usciti {len(new)} nuovi bandi nei vostri settori."
+        intro = ("È uscito 1 nuovo bando" if len(new) == 1 else f"Sono usciti {len(new)} nuovi bandi") + " nei vostri settori."
     else:
         intro = "Riepilogo settimanale dei bandi aperti nei vostri settori."
     parts = [f"<p>{intro} In rosso le scadenze entro {URGENT_DAYS} giorni.</p>"]
@@ -241,16 +284,16 @@ def build_email(new, still_open, first_run, today):
             soon = [b for b in still_open if deadline(b) and (deadline(b) - today).days <= URGENT_DAYS]
             parts += render_group(f"In scadenza nei prossimi {URGENT_DAYS} giorni", soon, today)
         parts.append(
-            f"<p style='margin:24px 0'><a href='{PAGE_URL}' style='background:#1f5f99;color:#fff;"
+            f"<p style='margin:24px 0'><a href='{page_url(profile)}' style='background:#1f5f99;color:#fff;"
             f"padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold'>"
             f"Vedi tutti i {len(everything)} bandi aperti, divisi per settore e tipologia</a></p>"
-            f"<p><small>Bandi aperti per settore: {sector_counts(everything) or 'nessuno'}</small></p>")
+            f"<p><small>Bandi aperti per settore: {sector_counts(everything, profile) or 'nessuno'}</small></p>")
     else:
         parts += render_group("Bandi ancora aperti" if new else "Bandi aperti", still_open, today)
         if not everything:
             parts.append("<p>Al momento non ci sono bandi aperti nei vostri settori.</p>")
     parts.append(f"<p><small>Fonte: <a href='{BASE}'>bandi.mur.gov.it</a>. Settori monitorati: "
-                 "ECON-06/A, ECON-09/A, ECON-09/B (ex SECS-P/07, SECS-P/09, SECS-P/11).</small></p>")
+                 f"{', '.join(profile['settori'])}.</small></p>")
     return "\n".join(parts)
 
 
@@ -260,7 +303,7 @@ PAGE_TEMPLATE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Bandi aperti ECON</title>
+<title>Bandi aperti __NAME__</title>
 <style>
 :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#5d6675; --line:#e2e5ea;
         --accent:#1f5f99; --urgent:#c0392b; --new:#1e8449; --chip:#eef2f7; }
@@ -296,7 +339,7 @@ footer { color:var(--muted); font-size:.85rem; margin-top:40px; }
 </head>
 <body>
 <main>
-<h1>Bandi aperti &middot; ECON-06/A, ECON-09/A, ECON-09/B</h1>
+<h1>Bandi aperti &middot; __SECTORS__</h1>
 <p class="sub">Aggiornato il __UPDATED__ &middot; __TOTAL__ bandi aperti &middot; in rosso le scadenze entro __URGENT__ giorni</p>
 <nav>__NAV__</nav>
 <div class="filters">__FILTERS__</div>
@@ -319,14 +362,14 @@ buttons.forEach(btn => btn.addEventListener('click', () => {
 """
 
 
-def build_page(bandi, seen, today):
+def build_page(bandi, seen, today, profile):
     try:
         from zoneinfo import ZoneInfo
         now = datetime.now(ZoneInfo("Europe/Rome"))
     except Exception:
         now = datetime.now()
     tipi = [s[0] for s in SECTIONS] + [CHECK_LABEL]
-    groups = [g[:2] for g in SECTOR_GROUPS] + [UNKNOWN_SECTOR]
+    groups = groups_of(profile)
 
     def card(b):
         d = deadline(b)
@@ -370,6 +413,8 @@ def build_page(bandi, seen, today):
     filters = ["<button class='on' data-tipo='*'>Tutte le tipologie</button>"] + [
         f"<button data-tipo='{html.escape(t)}'>{html.escape(t.split(':')[0])}</button>" for t in present]
     return (PAGE_TEMPLATE
+            .replace("__NAME__", profile["nome"])
+            .replace("__SECTORS__", ", ".join(profile["settori"]))
             .replace("__UPDATED__", now.strftime("%d/%m/%Y alle %H:%M"))
             .replace("__TOTAL__", str(len(bandi)))
             .replace("__URGENT__", str(URGENT_DAYS))
@@ -378,21 +423,25 @@ def build_page(bandi, seen, today):
             .replace("__SECTIONS__", "\n".join(sections)))
 
 
-def read_recipients(fallback):
-    # I destinatari possono stare nel secret DESTINATARI (utile se il repository è pubblico)
-    # oppure nel file destinatari.txt.
-    if os.environ.get("DESTINATARI", "").strip():
-        lines = re.split(r"[,;\s]+", os.environ["DESTINATARI"])
-    else:
-        lines = RECIPIENTS_FILE.read_text(encoding="utf-8").splitlines() if RECIPIENTS_FILE.exists() else []
-    recipients = [l.strip() for l in lines if "@" in l and not l.strip().startswith("#")]
-    return recipients or [fallback]
+def secret_addresses(name):
+    return [a for a in re.split(r"[,;\s]+", os.environ.get(name, "")) if "@" in a]
 
 
-def send_email(subject, body_html):
+def read_recipients(profile, fallback):
+    if profile is not PROFILI[0]:
+        return secret_addresses(profile["secret"])
+    # Il primo profilo può usare anche il file destinatari.txt (per le prove sul proprio PC).
+    recipients = secret_addresses(profile["secret"])
+    if not recipients and RECIPIENTS_FILE.exists():
+        lines = RECIPIENTS_FILE.read_text(encoding="utf-8").splitlines()
+        recipients = [l.strip() for l in lines if "@" in l and not l.strip().startswith("#")]
+    elsewhere = {a.lower() for p in PROFILI[1:] for a in secret_addresses(p["secret"])}
+    return [a for a in recipients if a.lower() not in elsewhere] or [fallback]
+
+
+def send_email(subject, body_html, recipients):
     user = os.environ["GMAIL_INDIRIZZO"].strip()
     password = os.environ["GMAIL_PASSWORD"].replace(" ", "")
-    recipients = read_recipients(user)
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = f"Monitor bandi MUR <{user}>"
@@ -435,21 +484,29 @@ def main():
     recap_due = not last_recap or date.fromisoformat(last_recap).isocalendar()[:2] != today.isocalendar()[:2]
     print(f"Bandi aperti trovati: {len(found)} - nuovi: {len(new)} - riepilogo dovuto: {recap_due}")
 
-    if new or recap_due:
+    for profile in PROFILI:
+        p_new, p_open = for_profile(new, profile), for_profile(still_open, profile)
+        if not p_new and not recap_due:
+            continue
+        name = profile["nome"]
         if first_run:
-            subject = f"[Bandi MUR] {len(new)} bandi aperti ECON-06/ECON-09 (primo avvio)"
-        elif new:
-            subject = f"[Bandi MUR] {len(new)} nuovi bandi ECON-06/ECON-09"
+            subject = f"[Bandi MUR] {len(p_new)} bandi aperti {name} (primo avvio)"
+        elif p_new:
+            subject = f"[Bandi MUR] {len(p_new)} {'nuovo bando' if len(p_new) == 1 else 'nuovi bandi'} {name}"
         else:
-            subject = f"[Bandi MUR] Riepilogo settimanale: {len(still_open)} bandi aperti"
-        body = build_email(new, still_open, first_run, today)
+            subject = f"[Bandi MUR] Riepilogo settimanale {name}: {len(p_open)} bandi aperti"
+        body = build_email(p_new, p_open, first_run, today, profile)
         if dry_run:
-            print(subject)
+            print(f"\n===== {subject}")
             print(BeautifulSoup(body, "html.parser").get_text("\n", strip=True))
-        else:
-            send_email(subject, body)
-            state["ultimo_riepilogo"] = today.isoformat()
-            print("Email inviata.")
+            continue
+        recipients = read_recipients(profile, os.environ["GMAIL_INDIRIZZO"].strip())
+        if recipients:
+            send_email(subject, body, recipients)
+            # Mai stampare gli indirizzi: i log di un repository pubblico sono visibili a tutti.
+            print(f"Email {name} inviata a {len(recipients)} destinatari.")
+    if recap_due:
+        state["ultimo_riepilogo"] = today.isoformat()
 
     if not dry_run:
         for b in new:
@@ -458,8 +515,10 @@ def main():
         state["ultimo_controllo_riuscito"] = today.isoformat()
         save_json(SEEN_FILE, seen)
         save_json(STATE_FILE, state)
-    PAGE_FILE.parent.mkdir(exist_ok=True)
-    PAGE_FILE.write_text(build_page(list(found.values()), seen, today), encoding="utf-8")
+    PAGE_DIR.mkdir(exist_ok=True)
+    for profile in PROFILI:
+        page = build_page(for_profile(found.values(), profile), seen, today, profile)
+        (PAGE_DIR / profile["pagina"]).write_text(page, encoding="utf-8")
 
 
 if __name__ == "__main__":
