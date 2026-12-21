@@ -388,5 +388,17 @@
   "titolo": "DTA.AD001.616 PROGRAMMA DI RICERCHE IN ARTICO (PRA) (FOE 2025) – CUP B53C25008200001",
   "ente": "Istituto di Scienze Polari",
   "tipo": "Contratti di ricerca"
+ },
+ "/jobs.php/public/job/id_job/155264": {
+  "visto_il": "2026-12-21",
+  "titolo": "PROCEDURE DI VALUTAZIONE COMPARATIVA PER LA COPERTURA DI N. 12 POSTI DI RICERCATORE UNIVERSITARIO A TEMPO DETERMINATO IN TENURE TRACK (RTT), di cui all'art. 24 co. 3 della Legge 30 dicembre 2010, n. 240 come modificato dalla L. 79/2022",
+  "ente": "Univ. MODENA e R. E.",
+  "tipo": "Ricercatori a tempo determinato (RTT / RTD)"
+ },
+ "/contrattidiricerca.php/public/fellowship/id_fellow/322397": {
+  "visto_il": "2026-12-21",
+  "titolo": "Procedura pubblica di selezione per 1 contratto di ricerca",
+  "ente": "Univ. BERGAMO",
+  "tipo": "Contratti di ricerca"
  }
 }
