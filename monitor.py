@@ -102,22 +102,42 @@ class SiteUnavailable(Exception):
     pass
 
 
-def fetch(path, params):
-    for attempt in range(3):
-        try:
-            r = session.get(BASE + path, params=params, timeout=60)
-            r.raise_for_status()
-            break
-        except requests.RequestException as e:
-            if attempt == 2:
-                raise SiteUnavailable(str(e)) from e
-            time.sleep(15 * (attempt + 1))
-    time.sleep(1)
+def decode(r):
     # Il sito dichiara UTF-8 ma spesso invia caratteri Windows-1252.
     try:
         return r.content.decode("utf-8")
     except UnicodeDecodeError:
         return r.content.decode("cp1252", errors="replace")
+
+
+def describe(r, page):
+    """Cosa ha risposto il sito, per capire dal registro di GitHub se è un blocco."""
+    text = re.sub(r"\s+", " ", BeautifulSoup(page, "html.parser").get_text(" "))[:300]
+    headers = {k: v for k, v in r.headers.items()
+               if k.lower() in ("server", "content-type", "location", "x-cache", "via", "x-amz-cf-pop")}
+    return f"risposta {r.status_code} da {r.url} | intestazioni: {headers} | testo: {text.strip()!r}"
+
+
+def fetch(path, params):
+    for attempt in range(3):
+        try:
+            r = session.get(BASE + path, params=params, timeout=60)
+            r.raise_for_status()
+            page = decode(r)
+            # Una pagina di ricerca valida ha il riquadro dei risultati o la scritta "nessun bando".
+            if 'class="risultato"' in page or "Non sono presenti bandi" in page:
+                break
+            problem = "pagina inattesa, " + describe(r, page)
+        except requests.RequestException as e:
+            problem = str(e)
+            if e.response is not None:
+                problem += " | " + describe(e.response, decode(e.response))
+        print(f"Tentativo {attempt + 1} non riuscito: {problem}")
+        if attempt == 2:
+            raise SiteUnavailable(problem)
+        time.sleep(15 * (attempt + 1))
+    time.sleep(1)
+    return page
 
 
 def parse_results(page, source_url):
@@ -473,7 +493,8 @@ def main():
         print(f"Il sito bandi.mur.gov.it non risponde: {e}")
         last_ok = date.fromisoformat(state.get("ultimo_controllo_riuscito", "2000-01-01"))
         if (today - last_ok).days >= MAX_DAYS_DOWN:
-            sys.exit(f"Nessun controllo riuscito dal {last_ok:%d/%m/%Y}: verificare il sito a mano.")
+            sys.exit(f"Nessun controllo riuscito dal {last_ok:%d/%m/%Y}: verificare il sito a mano. "
+                     f"Ultimo errore: {e}")
         print("Riprovo al prossimo controllo.")
         return
 
